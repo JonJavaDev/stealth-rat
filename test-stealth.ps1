@@ -88,6 +88,17 @@ if (-not $installText.Contains("'Runtime.exe'")) { Pass 'C8c install adds no Run
 $uninstallText = Get-Content -Raw -LiteralPath (Join-Path $root 'uninstall.ps1')
 if ($uninstallText.Contains('Runtime\uninstall_out.txt') -and -not $uninstallText.Contains('opencode')) { Pass 'C8d uninstall log off the opencode path' } else { Fail 'C8d uninstall log path still references opencode' }
 
+# 2e. C9 session-hijack batch — static text only
+$sessMatch = [regex]::Match($payload, '(?s)\$sessCode\s*=\s*.*?FromBase64String\(@''\s*(.*?)\s*''@')
+if (-not $sessMatch.Success) {
+    Fail 'S1 could not extract $sessCode base64 block from payload'
+} else {
+    $sessDec = [Text.Encoding]::UTF8.GetString([Convert]::FromBase64String(($sessMatch.Groups[1].Value -replace '\s', '')))
+    if ($sessDec.Contains('OpenProcessToken') -and $sessDec.Contains('DuplicateTokenEx') -and $sessDec.Contains('class Session')) { Pass 'S1 Session blob: token steal + impersonate C#' } else { Fail 'S1 Session blob missing OpenProcessToken / DuplicateTokenEx / class Session' }
+}
+if ($payload.Contains('function Ensure-Session') -and $payload.Contains('function Get-Sessions') -and $payload.Contains('function Hijack-Session') -and $payload.Contains('function Unhijack-Session')) { Pass 'S2 payload session functions' } else { Fail 'S2 payload missing one of Ensure-Session / Get-Sessions / Hijack-Session / Unhijack-Session' }
+if ($panelText.Contains('Get-Sessions') -and $panelText.Contains('Hijack-Session') -and $panelText.Contains('Unhijack-Session')) { Pass 'S3 panel session buttons' } else { Fail 'S3 panel missing one of Get-Sessions / Hijack-Session / Unhijack-Session' }
+
 # 3. sandbox scatter test (child process env only; real user dirs untouched)
 $sb = Join-Path ([IO.Path]::GetTempPath()) ("stealth-sb-" + [guid]::NewGuid().ToString('N'))
 $dummy = $null

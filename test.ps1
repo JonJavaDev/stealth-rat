@@ -45,7 +45,19 @@ try {
 
     if ((Invoke-WebRequest "http://localhost:$port/ping" -UseBasicParsing).Content -notmatch 'ok') { throw "FAIL ping" }
 
-    Write-Host "PASS: ping, cmd, Send-File, Get-RemoteFile, queue, clip"
+    Queue "Get-Sessions"; RunOnce
+    $state = Invoke-RestMethod -Uri "http://localhost:$port/api/state"
+    $out = ($state | Where-Object { $_.id -eq $id }).out
+    if ("$out" -notmatch 'S-1-5-') { throw "FAIL sessions: no SID lines in '$out'" }
+    if ("$out" -notmatch 'hijack: none') { throw "FAIL sessions: no 'hijack: none' in '$out'" }
+
+    Queue "Hijack-Session ([Diagnostics.Process]::GetCurrentProcess().Id); Unhijack-Session"; RunOnce
+    $state = Invoke-RestMethod -Uri "http://localhost:$port/api/state"
+    $out = ($state | Where-Object { $_.id -eq $id }).out
+    if ("$out" -notmatch 'hijacked') { throw "FAIL hijack: no 'hijacked' in '$out'" }
+    if ("$out" -notmatch 'reverted') { throw "FAIL hijack: no 'reverted' in '$out'" }
+
+    Write-Host "PASS: ping, cmd, Send-File, Get-RemoteFile, queue, clip, sessions, hijack"
 } finally {
     Stop-Process -Id $panel.Id -Force -ErrorAction SilentlyContinue
 }
