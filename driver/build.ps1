@@ -129,7 +129,7 @@ if (Test-Path -LiteralPath $OutputFile) { Remove-Item -LiteralPath $OutputFile -
 
 $clArgs = @(
     '/nologo', '/c', '/GS-', '/Zl', '/Gm-', '/Gy', '/Zp8', '/W4', '/O2',
-    '/DUNICODE', '/D_UNICODE', '/DWIN32', '/D_WIN64', '/D_AMD64_', '/D_KERNEL',
+    '/DUNICODE', '/D_UNICODE', '/DWIN32', '/D_WIN64', '/D_AMD64_', '/D_KERNEL', '/D_KERNEL_MODE',
     '/DNTDDI_VERSION=0x0A000000', '/D_WIN32_WINNT=0x0A00',
     ('/I' + $wdk.KmInclude)
 )

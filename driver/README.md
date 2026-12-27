@@ -9,7 +9,7 @@ Files in this folder:
 
 | File | Purpose |
 |---|---|
-| `rtkbd.c` | Driver source (WDK `ntddk.h` / `ntddkbd.h` / `ntstrsafe.h`). |
+| `rtkbd.c` | Driver source (WDK `ntifs.h` / `ntddk.h` / `ntddkbd.h` / `ntstrsafe.h`). |
 | `rtkbd.inf` | Minimal x64 INF: copies `rtkbd.sys` + creates demand-start service `rtkbd` (no UpperFilters). |
 | `build.ps1` | Finds WDK `km` headers/libs + MSVC Build Tools, builds `rtkbd.sys` into this folder. |
 | `load.ps1` | Admin loader: copy, `sc create/start/query`; `-TestSign`, `-Unload`. |

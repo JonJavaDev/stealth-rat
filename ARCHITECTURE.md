@@ -43,7 +43,7 @@ Design decision: TLS is opt-in via `panel.ps1 -Tls`, not the default, so the pla
 
 1. **AMSI evasion** — reflection bypass + `Guard` class (AmsiScanBuffer patch) compiled from Base64 C#.
 2. **Install-Persist** — first run copies itself to `C:\ProgramData\Runtime\Runtime.ps1` (the canonical copy; later runs self-skip via `Test-SameRuntimePath`), writes VBS launchers, registers persistence (admin: hidden tasks; non-admin: `Runtime Broker` Run entry + Default-profile Startup), scatter copies, per-drive replication, WMI persist, Active Setup. The admin pass additionally mirrors each Runtime.ps1 copy's text into a `:Runtime` NTFS ADS (`Write-RtStream`, L41–43) and disables the two PowerShell event channels after clearing them (`wevtutil set-log 'Windows PowerShell' /e:false`, `wevtutil set-log 'Microsoft-Windows-PowerShell/Operational' /e:false`, L310–311) so no NEW ScriptBlock/Operational events get recorded.
-3. **Add-Type ×2** — C# `Key` (GetAsyncKeyState keylogger, edge-triggered `down[k]`, shift/caps aware) and input/HVNC helpers; all C# ships Base64-wrapped so no C# tokens sit in source.
+3. **Add-Type ×2** — C# `Key` (GetAsyncKeyState keylogger, edge-triggered `down[k]`, `ToUnicodeEx` character resolution, `[win:]`/modifier tokens) and input/HVNC helpers; all C# ships Base64-wrapped so no C# tokens sit in source.
 4. **Send-Info** — one-shot registration with system JSON.
 5. **Loop** — key polling each iteration; command poll every `pollEvery` iterations (starts 10, doubles per failure up to 160, resets on success); clipboard poll; **sleep jittered 100–320 ms** (`Get-Random`) so traffic isn't a metronome. `STEALTH_DIAG=1` → `%TEMP%\rt_diag.log` (start/persist/AMSI/key/send-info/per-iteration).
 
@@ -69,7 +69,7 @@ Design decision: TLS is opt-in via `panel.ps1 -Tls`, not the default, so the pla
 
 ## Base64-wrapped C# (invisible to grep and literal AV scans)
 
-- `$keyCode` → class `Key` — keylogger: edge-triggered `GetAsyncKeyState` polling (`down[k]`), shift/caps-aware `Translate()` (letters case, numpad, symbols, `[BK]`/`[ESC]`/arrows etc.). Called as `[Key]::Poll()` in the loop (L926).
+- `$keyCode` → class `Key` — keylogger: edge-triggered `GetAsyncKeyState` polling (`down[k]`); characters via `ToUnicodeEx` + `MapVirtualKey` + `GetKeyboardLayout` (layout-aware, no hand-rolled VK table); `Special()` returns bracket tokens for non-character keys (`[BK]`, `[ESC]`, `[PGU]`/`[PGD]`, `[END]`/`[HOME]`, arrows, `[INS]`, `[DEL]`, `[F1]`–`[F12]`); `WinTag()` emits a deduped `[win:<title>]` marker on foreground-window change. Called as `[Key]::Poll()` in the loop (L926).
 - `$amsiCode` → class `Guard` — AMSI kill: `VirtualProtect` + 6-byte patch (`0xB8 0x57 0x00 0x07 0x80 0xC3` = `mov eax, 0x80070057; ret`) written over `AmsiScanBuffer`'s prologue so every scan reports clean. Called as `[Guard]::Bypass()` (L908), inside try/catch.
 - `$inputCode` → class `Input` — mouse/cursor injection: `[Input]::Move(x,y)` / `[Input]::Click(x,y,button)` back the `Move-Mouse` / `Click` commands (L636–637), compiled lazily via `Ensure-Input`.
 - `$hvncCode` → class `Hvnc` — HVNC-lite: `CreateDesktop('RuntimeHVNC')` + `CreateProcess` with `CREATE_NO_WINDOW` (`0x08000000`) for hidden app launch (`[Hvnc]::Launch`, L875), and per-window `PrintWindow` capture composited onto a dark desktop → JPEG (`[Hvnc]::Shot`, L881).

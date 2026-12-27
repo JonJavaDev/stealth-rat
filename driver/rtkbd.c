@@ -7,6 +7,9 @@
  * PASSIVE_LEVEL. Build with build.ps1 (WDK headers/libs + MSVC Build Tools).
  */
 
+/* ntifs.h must precede ntddk.h: reversed, wdm.h and ntifs.h both typedef
+ * PEPROCESS/PETHREAD and cl rejects it with C2371. */
+#include <ntifs.h>
 #include <ntddk.h>
 #include <ntddkbd.h>
 #include <ntstrsafe.h>
@@ -22,8 +25,8 @@ typedef struct _RTKBD_DEVICE_EXTENSION {
 typedef struct _RTKBD_ENTRY {
     ULONGLONG Tick;
     USHORT    MakeCode;
-    UCHAR     Flags;
-    UCHAR     Reserved;
+    USHORT    Flags;
+    USHORT    Reserved;
     ULONG     UnitId;
 } RTKBD_ENTRY;
 
@@ -46,7 +49,7 @@ static UNICODE_STRING g_LogPath    = RTL_CONSTANT_STRING(L"\\??\\C:\\ProgramData
 /* Ring buffer (producer runs at <= DISPATCH_LEVEL, consumer at PASSIVE)     */
 /* ------------------------------------------------------------------------- */
 
-static VOID RtkbdEnqueue(_In_ USHORT MakeCode, _In_ UCHAR Flags, _In_ ULONG UnitId)
+static VOID RtkbdEnqueue(_In_ USHORT MakeCode, _In_ USHORT Flags, _In_ ULONG UnitId)
 {
     RTKBD_ENTRY entry;
     KIRQL irql;
