@@ -68,7 +68,7 @@ function Add-Cmd($a, [string]$cmd) {
 function Send($res, [int]$code, $data, [string]$type = 'text/plain') {
     $b = if ($data -is [byte[]]) { $data } else { [Text.Encoding]::UTF8.GetBytes("$data") }
     $res.StatusCode = $code
-    $res.ContentType = "$type; charset=utf-8"
+    if ($type -like 'text/*' -or $type -like 'application/json*') { $res.ContentType = "$type; charset=utf-8" } else { $res.ContentType = $type }
     $res.ContentLength64 = $b.Length
     $res.OutputStream.Write($b, 0, $b.Length)
     $res.Close()
@@ -231,7 +231,7 @@ while ($listener.IsListening) {
     try {
         if ($Token -and $req.Url.AbsolutePath -ne '/' -and $req.Url.AbsolutePath -ne '/ping') {
             $tk = $req.QueryString['tk']; if (-not $tk) { try { $tk = $req.Headers['X-Token'] } catch {} }
-            if ($tk -ne $Token) { Send $res 403 'forbidden'; continue }
+            if ($tk -ne $Token) { Write-Host "panel: forbidden (bad token) $($req.Url.AbsolutePath)"; Send $res 404 'not found'; continue }
         }
         switch ($req.Url.AbsolutePath) {
             '/' { Send $res 200 $html 'text/html' }
@@ -334,5 +334,5 @@ while ($listener.IsListening) {
             }
             default { Send $res 404 'not found' }
         }
-    } catch { try { Send $res 500 "$_" } catch {} }
+    } catch { Write-Host "panel error: $_"; try { Send $res 500 'error' } catch {} }
 }

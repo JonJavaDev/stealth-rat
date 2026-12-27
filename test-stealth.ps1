@@ -81,6 +81,13 @@ if ($tlsFallbackIdx -ge 0 -and $httpPrefixIdx -gt $tlsFallbackIdx -and $httpsPre
     Fail 'TLS7 panel default path not http (https prefix unconditional?)'
 }
 
+# 2d. C8 batch assertions — static text only
+if ($payload.Contains('__IntervalTimerInstruction') -and $payload.Contains('Get-Random -Maximum 10000')) { Pass 'C8a watchdog interval jittered (55s + rand)' } else { Fail 'C8a watchdog WMI interval not jittered' }
+if ($installText -notmatch '\$env:STEALTH_C2\s*=') { Pass 'C8b install does not set $env:STEALTH_C2' } else { Fail 'C8b install.ps1 still assigns $env:STEALTH_C2' }
+if (-not $installText.Contains("'Runtime.exe'")) { Pass 'C8c install adds no Runtime.exe process exclusion' } else { Fail 'C8c Runtime.exe process exclusion still added by install' }
+$uninstallText = Get-Content -Raw -LiteralPath (Join-Path $root 'uninstall.ps1')
+if ($uninstallText.Contains('Runtime\uninstall_out.txt') -and -not $uninstallText.Contains('opencode')) { Pass 'C8d uninstall log off the opencode path' } else { Fail 'C8d uninstall log path still references opencode' }
+
 # 3. sandbox scatter test (child process env only; real user dirs untouched)
 $sb = Join-Path ([IO.Path]::GetTempPath()) ("stealth-sb-" + [guid]::NewGuid().ToString('N'))
 $dummy = $null

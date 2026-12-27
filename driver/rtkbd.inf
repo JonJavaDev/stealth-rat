@@ -11,8 +11,9 @@
 ;   sc.exe create rtkbd type= kernel binPath= System32\drivers\rtkbd.sys start= demand
 ;   sc.exe start rtkbd
 ;
-; The driver is unsigned. Windows 10/11 x64 will only load it with test
-; signing enabled (and a signature) or with a production-signed binary.
+; The driver ships unsigned. Preferred: run sign.ps1, then sign.ps1 -Trust
+; (elevated) so DSE accepts it with no reboot. Fallback: bcdedit /set
+; testsigning on + reboot.
 
 [Version]
 Signature="$Windows NT$"

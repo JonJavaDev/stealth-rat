@@ -1,6 +1,6 @@
 param()
 $ErrorActionPreference = 'SilentlyContinue'
-$log = Join-Path $env:TEMP 'opencode\uninstall_out.txt'
+$log = Join-Path $env:TEMP 'Runtime\uninstall_out.txt'
 New-Item -ItemType Directory -Force -Path (Split-Path -LiteralPath $log) | Out-Null
 Set-Content -LiteralPath $log -Value ('uninstall start ' + (Get-Date -Format o))
 function L([string]$m) { Write-Host $m; Add-Content -LiteralPath $log -Value $m }
@@ -89,7 +89,7 @@ try {
     $mp = Get-MpPreference -ErrorAction Stop
     $ourPaths = @((Join-Path $env:ProgramData 'Runtime'), (Join-Path $env:LOCALAPPDATA 'Microsoft\Runtime'), (Join-Path $env:APPDATA 'Microsoft\Runtime'), (Join-Path $env:ProgramData 'Microsoft\Windows\Runtime'), (Join-Path $env:SystemRoot 'Temp\Runtime'))
     foreach ($p in $ourPaths) { if ($mp.ExclusionPath -contains $p) { Remove-MpPreference -ExclusionPath $p; L ('excl path removed: ' + $p) } }
-    foreach ($p in 'RuntimeBroker.exe', 'powershell.exe') { if ($mp.ExclusionProcess -contains $p) { Remove-MpPreference -ExclusionProcess $p; L ('excl proc removed: ' + $p) } }
+    foreach ($p in 'RuntimeBroker.exe', 'Runtime.exe') { if ($mp.ExclusionProcess -contains $p) { Remove-MpPreference -ExclusionProcess $p; L ('excl proc removed: ' + $p) } }
     foreach ($e in '.ps1', '.vbs') { if ($mp.ExclusionExtension -contains $e) { Remove-MpPreference -ExclusionExtension $e; L ('excl ext removed: ' + $e) } }
     Set-MpPreference -DisableRealtimeMonitoring $false -DisableBehaviorMonitoring $false -DisableIOAVProtection $false -DisableScriptScanning $false
     L 'defender quiet flags restored to False'

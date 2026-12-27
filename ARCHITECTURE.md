@@ -26,7 +26,7 @@ Verified routes (`panel.ps1` L236-336):
 | `/api/cmd?tk=` | panel UI → queue | POST a command for one agent |
 | `/dl` | panel | file download with image MIME so previews render inline |
 
-Token gating (`panel.ps1` L232-234): everything except `/` and `/ping` requires `$Token` (403 without).
+Token gating (`panel.ps1` L232-234): everything except `/` and `/ping` requires `$Token` (bad token → `404 not found` — deliberately NOT 403, which would advertise that auth exists).
 
 Traffic disguise: every HTTP call in `payload.ps1` passes `-Headers $script:hdr` (L30–37) alongside `-UserAgent $ua`, so C2 traffic looks like ordinary Chrome/125 browser navigation, not PowerShell. The header set: `Accept` (browser MIME list), `Accept-Language: en-US,en;q=0.9`, `Accept-Encoding: gzip, deflate, br`, `sec-ch-ua: "Chromium";v="125", "Google Chrome";v="125", "Not.A/Brand";v="24"`, `sec-ch-ua-mobile: ?0`, `sec-ch-ua-platform: "Windows"`. Call sites: L466 (`/file`), L504 (`/get`), L527 (`/info`), L930 (`/poll`). `install.ps1` ships an identical `$hdr` on its 2 `Invoke-WebRequest` calls (`/ping` probe + payload download). Note: headers disguise the *client fingerprint* only — the transport is plain HTTP by default on :8080, so a local network observer sees full C2 content; opt-in TLS (`panel.ps1 -Tls`) mitigates this (see "TLS C2 (opt-in)" below).
 
@@ -79,5 +79,5 @@ Design decision: TLS is opt-in via `panel.ps1 -Tls`, not the default, so the pla
 - `test.ps1` — panel contract: ping, command execution, file exfil, file delivery, queue, clipboard.
 - `test-stealth.ps1` — parse ×3, panel inline JS (node), markers, C1–C6 hardening checks, AMSI hook bytes, scatter/-Watch behaviour, registry stash, Active Setup, ADS `:Runtime` stream. Result: **fails=0 warns=0** (the former ADS-marker warning is resolved by C6 `Write-RtStream`).
 - `test-av.ps1` — Defender custom scan (MpCmdRun) over a sandbox copy; see `AV-NOTES.md`.
-- `e2e.ps1` (opencode) — live panel+beacon: registration, token gating, command round-trip, deploy hash. Last ran green against a pre-`Write-RtStream` payload; the working tree is now 959 lines, so a re-run is pending.
+- `e2e.ps1` (opencode) — live panel+beacon: registration, token gating, command round-trip, deploy hash. Last ran green against a pre-`Write-RtStream` payload; the working tree is now 963 lines, so a re-run is pending.
 - `keylog_harness.ps1` (opencode) — decodes the `$keyCode` blob, Add-Type, injects keys via `keybd_event`, asserts `Poll()` output (a → `a`, shift+1 → `!`, 5 → `5`).

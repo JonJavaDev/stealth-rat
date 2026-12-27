@@ -188,5 +188,6 @@ Remove-Item -LiteralPath $ObjectFile -Force -ErrorAction SilentlyContinue
 $info = Get-Item -LiteralPath $OutputFile
 Write-Host ''
 Write-Host "BUILD OK: $($info.FullName) ($($info.Length) bytes)"
-Write-Host 'Next: sign it (see README.md), enable test signing if needed (.\load.ps1 -TestSign + reboot), then .\load.ps1'
+Write-Host 'Next: .\sign.ps1, then .\sign.ps1 -Trust (elevated), then .\load.ps1'
+Write-Host '      Fallback (needs reboot): .\load.ps1 -TestSign'
 exit 0
