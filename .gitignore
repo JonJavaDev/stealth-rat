@@ -1,0 +1,4 @@
+panel-files/*
+!panel-files/.gitkeep
+*.dmp
+*.log
