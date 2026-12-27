@@ -39,6 +39,48 @@ foreach ($m in '__DEFAULT_C2__', 'Install-Scatter', 'Restore-Scatter', 'Protect-
 }
 if ($payload -match '(?m)^\s*function\s+Install-WmiPersist\b') { Pass 'marker Install-WmiPersist' } else { Warn 'marker Install-WmiPersist absent' }
 
+# 2b. hardening assertions (C1-C6 + AMSI patch) — hard requirements
+if ($payload.Contains('$script:hdr') -and $payload.Contains('sec-ch-ua')) { Pass 'C1 $script:hdr + sec-ch-ua present' } else { Fail 'C1 $script:hdr / sec-ch-ua missing' }
+$hdrSites = ([regex]::Matches($payload, [regex]::Escape('-Headers $script:hdr'))).Count
+$callSites = ([regex]::Matches($payload, 'Invoke-RestMethod|Invoke-WebRequest')).Count
+if ($hdrSites -gt 0 -and $hdrSites -ge 3 -and $hdrSites -eq $callSites) { Pass "C1 all $hdrSites HTTP call sites pass -Headers `$script:hdr" } else { Fail "C1 header sites=$hdrSites vs call sites=$callSites (need >=3 and equal)" }
+if ($payload.Contains('SubmitSamplesConsent 2') -and -not $payload.Contains('SubmitSamplesConsistency')) { Pass 'C2 SubmitSamplesConsent 2 (old typo gone)' } else { Fail 'C2 SubmitSamplesConsent 2 missing or SubmitSamplesConsistency still present' }
+if (-not $payload.Contains("-ExclusionProcess 'powershell.exe'")) { Pass 'C3 no powershell.exe process exclusion' } else { Fail 'C3 -ExclusionProcess ''powershell.exe'' still present' }
+if ($payload.Contains("set-log 'Windows PowerShell' /e:false") -and $payload.Contains("set-log 'Microsoft-Windows-PowerShell/Operational' /e:false")) { Pass 'C4 wevtutil set-log /e:false both channels' } else { Fail 'C4 set-log /e:false missing for a PowerShell channel' }
+if ($payload.Contains('MuiCache') -and $payload.Contains('Microsoft-Windows-Kernel-WMI-Activity/Operational') -and $payload.Contains('DLLHOST')) { Pass 'C5 Clear-Traces: MuiCache + WMI-Activity + prefetch DLLHOST' } else { Fail 'C5 MuiCache / Kernel-WMI-Activity / DLLHOST missing' }
+$wrsCount = ([regex]::Matches($payload, 'Write-RtStream')).Count
+if ($payload.Contains('function Write-RtStream') -and $wrsCount -ge 4) { Pass "C6 Write-RtStream defined + $wrsCount occurrences (>=4)" } else { Fail "C6 Write-RtStream def/calls wrong (occurrences=$wrsCount)" }
+$amsiMatch = [regex]::Match($payload, '(?s)\$amsiCode\s*=\s*.*?FromBase64String\(\(@''\s*(.*?)\s*''@')
+if (-not $amsiMatch.Success) {
+    Fail 'AMSI: could not extract $amsiCode base64 block from payload'
+} else {
+    $amsiDec = [Text.Encoding]::UTF8.GetString([Convert]::FromBase64String(($amsiMatch.Groups[1].Value -replace '\s', '')))
+    if ($amsiDec.Contains('AmsiScanBuffer') -and $amsiDec -match '0xB8,\s*0x57,\s*0x00,\s*0x07,\s*0x80,\s*0xC3') { Pass 'AMSI AmsiScanBuffer hook + E_INVALIDARG patch bytes' } else { Fail 'AMSI decoded C# lacks AmsiScanBuffer or the 0xB8,0x57,0x00,0x07,0x80,0xC3 patch' }
+}
+
+# 2c. TLS assertions (opt-in cert validation + panel -Tls) — static text only, no netsh/cert side effects
+$installText = Get-Content -Raw -LiteralPath (Join-Path $root 'install.ps1')
+$callbackRe = 'ServicePointManager\]::ServerCertificateValidationCallback\s*=\s*\{\s*\$true\s*\}'
+$invokeRe = 'Invoke-RestMethod|Invoke-WebRequest'
+if ($payload -match $callbackRe) { Pass 'TLS1 payload ServerCertificateValidationCallback = { $true } present' } else { Fail 'TLS1 payload ServerCertificateValidationCallback = { $true } missing' }
+$cbMatch = [regex]::Match($payload, $callbackRe)
+$invMatch = [regex]::Match($payload, $invokeRe)
+if ($cbMatch.Success -and $invMatch.Success -and $cbMatch.Index -lt $invMatch.Index) { Pass 'TLS2 payload callback ordered before first C2 Invoke call' } else { Fail 'TLS2 payload callback missing or ordered after first Invoke call' }
+$instCb = [regex]::Match($installText, $callbackRe)
+$instInv = [regex]::Match($installText, $invokeRe)
+if ($instCb.Success -and $instInv.Success -and $instCb.Index -lt $instInv.Index) { Pass 'TLS3 install.ps1 callback present before first Invoke call' } else { Fail 'TLS3 install.ps1 ServerCertificateValidationCallback missing or after first Invoke call' }
+if ($panelText -match '\[switch\]\$Tls') { Pass 'TLS4 panel [switch]$Tls declared' } else { Fail 'TLS4 panel [switch]$Tls missing' }
+if ($panelText -match 'netsh http add sslcert' -and $panelText.Contains('8f4b2c1a-5b2c-4d1a-9e3f-0a1b2c3d4e5f')) { Pass 'TLS5 panel netsh http add sslcert + appid GUID' } else { Fail 'TLS5 panel netsh http add sslcert or appid GUID missing' }
+if ($panelText.Contains('CN=RuntimePanel')) { Pass 'TLS6 panel cert CN=RuntimePanel referenced' } else { Fail 'TLS6 panel CN=RuntimePanel missing' }
+$tlsFallbackIdx = $panelText.LastIndexOf('if (-not $tlsReady) {')
+$httpsPrefixIdxs = @([regex]::Matches($panelText, 'Prefixes\.Add\("https://') | ForEach-Object { $_.Index })
+$httpPrefixIdx = $panelText.IndexOf('Prefixes.Add("http://+:$Port/")')
+if ($tlsFallbackIdx -ge 0 -and $httpPrefixIdx -gt $tlsFallbackIdx -and $httpsPrefixIdxs.Count -gt 0 -and @($httpsPrefixIdxs | Where-Object { $_ -gt $tlsFallbackIdx }).Count -eq 0) {
+    Pass 'TLS7 panel defaults to http without -Tls (https prefixes only inside TLS block)'
+} else {
+    Fail 'TLS7 panel default path not http (https prefix unconditional?)'
+}
+
 # 3. sandbox scatter test (child process env only; real user dirs untouched)
 $sb = Join-Path ([IO.Path]::GetTempPath()) ("stealth-sb-" + [guid]::NewGuid().ToString('N'))
 $dummy = $null
@@ -107,6 +149,17 @@ try {
             Fail "scatter restore $($t.Name) incomplete at $($t.Dir)"
         }
     }
+
+    # T4: functional :Runtime ADS check (best effort; -Watch may skip Install-Persist)
+    $canonRuntimePs1 = Join-Path $canon 'Runtime.ps1'
+    $rtStreamFound = $false
+    foreach ($cand in @($canonRuntimePs1, (Join-Path $la 'Microsoft\Runtime\Runtime.ps1'), (Join-Path $ra 'Microsoft\Runtime\Runtime.ps1'), (Join-Path $pd 'Microsoft\Windows\Runtime\Runtime.ps1'))) {
+        if (Test-Path -LiteralPath $cand -PathType Leaf) {
+            $streamInfo = Get-Item -LiteralPath $cand -Stream Runtime -Force -ErrorAction SilentlyContinue
+            if ($streamInfo) { $rtStreamFound = $true; break }
+        }
+    }
+    if ($rtStreamFound) { Pass 'ADS :Runtime stream written in sandbox' } else { Warn 'ADS :Runtime stream not found (-Watch path may skip Install-Persist)' }
 } catch {
     Fail "sandbox scatter test error: $($_.Exception.Message)"
 } finally {
@@ -123,7 +176,7 @@ try {
 
 # 4. ADS / registry / Active Setup markers
 $opt = @(
-    @{ Name = 'ADS marker'; Pattern = 'Zone\.Identifier|AlternateDataStream|-Stream\s|:\$DATA' },
+    @{ Name = 'ADS marker'; Pattern = 'Write-RtStream|:Runtime|Zone\.Identifier|AlternateDataStream|-Stream\s|:\$DATA' },
     @{ Name = 'registry stash/Run'; Pattern = 'CurrentVersion\\Runtime|CurrentVersion\\Run' },
     @{ Name = 'Active Setup'; Pattern = 'Active Setup' }
 )

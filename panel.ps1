@@ -1,17 +1,53 @@
-param([int]$Port = 8080, [string]$Token = $env:STEALTH_TOKEN)
+param([int]$Port = 8080, [string]$Token = $env:STEALTH_TOKEN, [switch]$Tls)
 $ErrorActionPreference = 'Stop'
 
-$listener = New-Object System.Net.HttpListener
-$listener.Prefixes.Add("http://+:$Port/")
-try { $listener.Start() } catch {
+$tlsReady = $false
+if ($Tls) {
+    $tlsErr = ''
+    try {
+        $cert = Get-ChildItem Cert:\CurrentUser\My -ErrorAction Stop | Where-Object { $_.Subject -eq 'CN=RuntimePanel' } | Select-Object -First 1
+        if (-not $cert) {
+            $cert = New-SelfSignedCertificate -Subject 'CN=RuntimePanel' -CertStoreLocation 'Cert:\CurrentUser\My' -DnsName 'localhost' -NotAfter (Get-Date).AddYears(10) -KeyUsage DigitalSignature,KeyEncipherment -TextExtension @('2.5.29.37={text}1.3.6.1.5.5.7.3.1')
+        }
+        $netshOut = (netsh http add sslcert ipport="0.0.0.0:$Port" certhash="$($cert.Thumbprint)" appid="{8f4b2c1a-5b2c-4d1a-9e3f-0a1b2c3d4e5f}" 2>&1 | Out-String)
+        if ($LASTEXITCODE -eq 0 -or $netshOut -match 'already exists') {
+            $tlsReady = $true
+        } else {
+            $tlsErr = "netsh exit $LASTEXITCODE : $($netshOut.Trim())"
+        }
+    } catch { $tlsErr = "$_" }
+    if ($tlsReady) {
+        $listener = New-Object System.Net.HttpListener
+        $listener.Prefixes.Add("https://+:$Port/")
+        try { $listener.Start() } catch {
+            $listener = New-Object System.Net.HttpListener
+            $listener.Prefixes.Add("https://localhost:$Port/")
+            try { $listener.Start() } catch { $tlsReady = $false; $tlsErr = "https Start() failed: $_" }
+        }
+    }
+    if (-not $tlsReady) {
+        Write-Host "TLS unavailable (sslcert binding needs admin): $tlsErr - falling back to HTTP"
+    }
+}
+if (-not $tlsReady) {
     $listener = New-Object System.Net.HttpListener
-    $listener.Prefixes.Add("http://localhost:$Port/")
-    $listener.Start()
+    $listener.Prefixes.Add("http://+:$Port/")
+    try { $listener.Start() } catch {
+        $listener = New-Object System.Net.HttpListener
+        $listener.Prefixes.Add("http://localhost:$Port/")
+        $listener.Start()
+    }
 }
 $filesDir = Join-Path $PSScriptRoot 'panel-files'
 $uploadDir = Join-Path $filesDir '_upload'
 New-Item -ItemType Directory -Force -Path $uploadDir | Out-Null
-Write-Host "Panel: http://localhost:$Port/  (Ctrl+C to stop)"
+if ($Tls -and $tlsReady) {
+    Write-Host "Panel: https://localhost:$Port/  (TLS; set your C2 list to https://<host>:$Port)  (Ctrl+C to stop)"
+} elseif ($Tls) {
+    Write-Host "Panel: http://localhost:$Port/  (TLS requested but unavailable - serving HTTP)  (Ctrl+C to stop)"
+} else {
+    Write-Host "Panel: http://localhost:$Port/  (Ctrl+C to stop)"
+}
 
 $agents = @{}
 

